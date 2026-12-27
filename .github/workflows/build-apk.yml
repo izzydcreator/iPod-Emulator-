@@ -55,7 +55,12 @@ jobs:
           fi
 
       - name: Build Debug APK
+        env:
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: |
+          if [ -n "$JAMENDO_CLIENT_ID" ]; then
+            echo "JAMENDO_CLIENT_ID=$JAMENDO_CLIENT_ID" > .env
+          fi
           chmod +x ./gradlew
           ./gradlew :app:assembleDebug --no-daemon
 

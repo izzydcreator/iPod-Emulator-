@@ -97,6 +97,12 @@ class JamendoProvider(
     private val libraryStore: LibraryStore,
     private val cacheDir: File,
     private val clientIdProvider: () -> String = { BuildConfig.JAMENDO_CLIENT_ID },
+    private val clientIdResolutionProvider: () -> ClientIdResolution = {
+        JamendoClientIdResolver.resolve(
+            buildConfigValue = clientIdProvider(),
+            resourceFallbackValue = null,
+        )
+    },
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val baseUrl: String = DEFAULT_BASE_URL,
 ) : MusicProvider {
@@ -104,12 +110,15 @@ class JamendoProvider(
     override val id: String = JamendoJsonParser.PROVIDER_ID
     override val name: String = "Jamendo"
 
+    fun resolveClientIdStatus(): ClientIdResolution = clientIdResolutionProvider()
+
     private fun requireClientId(): Result<String> {
-        val clientId = clientIdProvider().trim()
-        return if (clientId.isBlank() || clientId == PLACEHOLDER_CLIENT_ID) {
+        val status = resolveClientIdStatus()
+        val clientId = status.value
+        return if (clientId.isNullOrBlank()) {
             Result.failure(
                 IllegalStateException(
-                    "Jamendo Client ID not configured. Add JAMENDO_CLIENT_ID in the Secrets panel.",
+                    "Jamendo Client ID not configured (${status.diagnosticLine}).",
                 ),
             )
         } else {
@@ -136,7 +145,7 @@ class JamendoProvider(
         val playlists = mutableListOf<RemotePlaylist>()
         var lastError: Throwable? = null
 
-        val featuredUrl = "$baseUrl/tracks/?client_id=$clientId&format=json&include=musicinfo&limit=$BROWSE_LIMIT&featured=1"
+        val featuredUrl = buildFeaturedUrl(baseUrl, clientId)
         fetchTracks(featuredUrl)
             .onSuccess { tracks ->
                 if (tracks.isNotEmpty()) {
@@ -153,7 +162,7 @@ class JamendoProvider(
             .onFailure { lastError = it }
 
         for ((tag, title, desc) in CURATED_TAGS) {
-            val url = "$baseUrl/tracks/?client_id=$clientId&format=json&include=musicinfo&limit=$BROWSE_LIMIT&tags=$tag&order=popularity_month"
+            val url = buildTagUrl(baseUrl, clientId, tag)
             fetchTracks(url)
                 .onSuccess { tracks ->
                     if (tracks.isNotEmpty()) {
@@ -304,7 +313,12 @@ class JamendoProvider(
         const val PAGE_SIZE = 25
         private const val BROWSE_LIMIT = 15
         private const val MAX_ARTWORK_BYTES = 2 * 1024 * 1024
-        private const val PLACEHOLDER_CLIENT_ID = "YOUR_JAMENDO_CLIENT_ID"
+
+        fun buildFeaturedUrl(baseUrl: String, clientId: String): String =
+            "$baseUrl/tracks/?client_id=$clientId&format=json&include=musicinfo&limit=$BROWSE_LIMIT&featured=1&groupby=artist_id&boost=popularity_month"
+
+        fun buildTagUrl(baseUrl: String, clientId: String, tag: String): String =
+            "$baseUrl/tracks/?client_id=$clientId&format=json&include=musicinfo&limit=$BROWSE_LIMIT&tags=$tag&groupby=artist_id&boost=popularity_month"
 
         private val CURATED_TAGS = listOf(
             Triple("electronic", "Electronic", "Synths, beats & club cuts"),

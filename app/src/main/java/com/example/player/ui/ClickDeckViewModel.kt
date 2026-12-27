@@ -27,7 +27,10 @@ import com.example.player.model.ScreenRoute
 import com.example.player.model.Track
 import com.example.player.model.WheelScrollFeedback
 import com.example.player.model.WheelZone
+import com.example.BuildConfig
+import com.example.R
 import com.example.player.provider.DownloadQueueManager
+import com.example.player.provider.JamendoClientIdResolver
 import com.example.player.provider.JamendoProvider
 import com.example.player.provider.ProviderRegistry
 import com.example.player.provider.RemoteTrack
@@ -136,11 +139,13 @@ class ClickDeckViewModel(
 
     init {
         activeProvider?.let { provider ->
+            val diag = (provider as? JamendoProvider)?.resolveClientIdStatus()?.diagnosticLine.orEmpty()
             _uiState.update { state ->
                 state.copy(
                     onlineState = state.onlineState.copy(
                         providerId = provider.id,
                         providerName = provider.name,
+                        clientIdDiagnostic = diag,
                     ),
                 )
             }
@@ -1070,9 +1075,16 @@ class ClickDeckViewModel(
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val appContext = context.applicationContext
                     val libraryRepo = LocalLibraryRepository(appContext)
+                    val resourceFallback = appContext.getString(R.string.jamendo_client_id_fallback)
                     val jamendo = JamendoProvider(
                         libraryStore = libraryRepo,
                         cacheDir = appContext.cacheDir,
+                        clientIdResolutionProvider = {
+                            JamendoClientIdResolver.resolve(
+                                buildConfigValue = BuildConfig.JAMENDO_CLIENT_ID,
+                                resourceFallbackValue = resourceFallback,
+                            )
+                        },
                     )
                     return ClickDeckViewModel(
                         libraryStore = libraryRepo,

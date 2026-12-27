@@ -21,5 +21,6 @@ data class OnlineUiState(
     val searchHasMore: Boolean = false,
     val searchError: String? = null,
     val searchExecutedOnce: Boolean = false,
+    val clientIdDiagnostic: String = "",
     val downloadQueue: DownloadQueueState = DownloadQueueState(),
 )

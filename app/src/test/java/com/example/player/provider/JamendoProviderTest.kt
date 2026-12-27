@@ -124,4 +124,44 @@ class JamendoProviderTest {
         assertTrue(placeholderProvider.search("ambient").isFailure)
         assertTrue(placeholderProvider.browse().isFailure)
     }
+
+    @Test
+    fun clientIdResolver_appliesFallbackChainAndMasksSafely() {
+        val buildConfigWins = JamendoClientIdResolver.resolve(
+            buildConfigValue = "wxyz5678",
+            resourceFallbackValue = "rsrc9999",
+        )
+        assertEquals("wxyz5678", buildConfigWins.value)
+        assertEquals("BuildConfig", buildConfigWins.source)
+        assertEquals("wxyz••••", buildConfigWins.maskedPreview)
+        assertEquals("Key: set (wxyz••••) via BuildConfig", buildConfigWins.diagnosticLine)
+        assertTrue(!buildConfigWins.diagnosticLine.contains("5678"))
+
+        val resourceFallback = JamendoClientIdResolver.resolve(
+            buildConfigValue = "",
+            resourceFallbackValue = "abcd1234",
+        )
+        assertEquals("abcd1234", resourceFallback.value)
+        assertEquals("Resource Config", resourceFallback.source)
+        assertEquals("abcd••••", resourceFallback.maskedPreview)
+
+        val placeholderIgnored = JamendoClientIdResolver.resolve(
+            buildConfigValue = JamendoClientIdResolver.PLACEHOLDER_CLIENT_ID,
+            resourceFallbackValue = "",
+        )
+        assertTrue(!placeholderIgnored.isConfigured)
+        assertEquals("Key: missing (placeholder)", placeholderIgnored.diagnosticLine)
+    }
+
+    @Test
+    fun jamendoUrls_useOfficialBoostAndGroupByParams() {
+        val featured = JamendoProvider.buildFeaturedUrl(JamendoProvider.DEFAULT_BASE_URL, "test1234")
+        val tag = JamendoProvider.buildTagUrl(JamendoProvider.DEFAULT_BASE_URL, "test1234", "electronic")
+        assertTrue(featured.contains("featured=1"))
+        assertTrue(featured.contains("groupby=artist_id"))
+        assertTrue(featured.contains("boost=popularity_month"))
+        assertTrue(tag.contains("tags=electronic"))
+        assertTrue(tag.contains("groupby=artist_id"))
+        assertTrue(tag.contains("boost=popularity_month"))
+    }
 }

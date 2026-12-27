@@ -94,6 +94,14 @@ object OnlineMenuBuilder {
                     isFailed = true,
                     action = MenuAction.RefreshOnlineBrowse,
                 ),
+                MenuItem(
+                    id = "browse_debug_key",
+                    label = "Debug: Client ID",
+                    subtitle = online.clientIdDiagnostic.ifBlank { "Key: unknown" },
+                    icon = MenuIcon.INFO,
+                    showChevron = false,
+                    action = MenuAction.ShowInfo(online.clientIdDiagnostic.ifBlank { "Key status unavailable" }),
+                ),
             )
         }
         if (online.browsePlaylists.isEmpty()) {
