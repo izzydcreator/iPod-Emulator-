@@ -1,8 +1,13 @@
 package com.example.player.ui
 
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +48,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
+import com.example.player.data.DeviceAudioPermissions
 import com.example.ui.theme.BackdropInner
 import com.example.ui.theme.BackdropOuter
 import com.example.ui.theme.ShellBottom
@@ -104,6 +110,28 @@ fun ClickDeckApp(
     LaunchedEffect(state.importRequestId) {
         if (state.importRequestId > 0L) {
             audioPickerLauncher.launch(AUDIO_MIME_TYPES)
+        }
+    }
+
+    // Runtime audio permission requested only when the user taps Scan Device
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onScanPermissionResult(granted)
+    }
+
+    LaunchedEffect(state.scanPermissionRequestId) {
+        if (state.scanPermissionRequestId > 0L) {
+            val permission = DeviceAudioPermissions.requiredPermission()
+            val alreadyGranted = ContextCompat.checkSelfPermission(
+                context,
+                permission,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (alreadyGranted) {
+                viewModel.onScanPermissionResult(granted = true)
+            } else {
+                audioPermissionLauncher.launch(permission)
+            }
         }
     }
 
@@ -187,6 +215,15 @@ fun ClickDeckApp(
                         onSearchQuerySubmit = viewModel::onSearchQuerySubmit,
                         onDismissSearchOverlay = viewModel::onDismissSearchOverlay,
                         onOpenDownloadQueue = viewModel::onOpenDownloadQueue,
+                        onRetryDeviceScan = viewModel::onStartDeviceScan,
+                        onOpenAppSettings = {
+                            val intent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null),
+                            )
+                            runCatching { context.startActivity(intent) }
+                        },
+                        onViewSongsAfterScan = viewModel::onOpenSongsAfterScan,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),

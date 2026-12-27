@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -120,6 +121,9 @@ fun LcdScreen(
     onSearchQuerySubmit: (String) -> Unit = {},
     onDismissSearchOverlay: () -> Unit = {},
     onOpenDownloadQueue: () -> Unit = {},
+    onRetryDeviceScan: () -> Unit = {},
+    onOpenAppSettings: () -> Unit = {},
+    onViewSongsAfterScan: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bezelShape = RoundedCornerShape(18.dp)
@@ -206,12 +210,21 @@ fun LcdScreen(
                                 .togetherWith(slideOutHorizontally(animationSpec = tween(210)) { fullW -> -dir * fullW } + fadeOut(tween(140)))
                         },
                         label = "lcd_stack_transition",
-                    ) { _ ->
-                        LcdMenuListContent(
-                            items = state.currentItems,
-                            selectedIndex = state.selectedIndex,
-                            onItemTap = onItemTap,
-                        )
+                    ) { targetKey ->
+                        if (targetKey == com.example.player.model.ScreenRoute.DeviceScan.stackKey) {
+                            DeviceScanScreen(
+                                phase = state.scanPhase,
+                                onRetry = onRetryDeviceScan,
+                                onOpenSettings = onOpenAppSettings,
+                                onViewSongs = onViewSongsAfterScan,
+                            )
+                        } else {
+                            LcdMenuListContent(
+                                items = state.currentItems,
+                                selectedIndex = state.selectedIndex,
+                                onItemTap = onItemTap,
+                            )
+                        }
                     }
 
                     // Modal overlay for Now Playing
@@ -696,6 +709,7 @@ private fun menuIconVector(icon: MenuIcon): ImageVector = when (icon) {
     MenuIcon.ONLINE -> Icons.Rounded.Public
     MenuIcon.SEARCH -> Icons.Rounded.Search
     MenuIcon.DOWNLOAD -> Icons.Rounded.CloudDownload
+    MenuIcon.SCAN -> Icons.Rounded.Radar
 }
 
 @Composable

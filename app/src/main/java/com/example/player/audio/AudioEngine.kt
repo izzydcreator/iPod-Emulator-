@@ -1,7 +1,9 @@
 package com.example.player.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import java.io.File
 import java.io.FileInputStream
 
@@ -25,9 +27,11 @@ interface AudioEngine {
 
 /**
  * Single managed Android [MediaPlayer] instance for offline local files
- * (`mp3`, `m4a`, `wav`, `flac`, `ogg`) in app-private storage.
+ * (`mp3`, `m4a`, `wav`, `flac`, `ogg`, `aac`) in app-private storage or `content://` URIs.
  */
-class AndroidAudioEngine : AudioEngine {
+class AndroidAudioEngine(
+    private val context: Context? = null,
+) : AudioEngine {
     override var onTrackCompleted: (() -> Unit)? = null
     override var onPlaybackError: ((String) -> Unit)? = null
 
@@ -35,9 +39,15 @@ class AndroidAudioEngine : AudioEngine {
     private var isPrepared: Boolean = false
 
     override fun play(filePath: String, startPositionMs: Int): Boolean {
-        val file = File(filePath)
-        if (!file.exists() || !file.canRead()) {
-            onPlaybackError?.invoke("Audio file not found")
+        val isContentUri = filePath.startsWith("content://")
+        if (!isContentUri) {
+            val file = File(filePath)
+            if (!file.exists() || !file.canRead()) {
+                onPlaybackError?.invoke("Audio file not found")
+                return false
+            }
+        } else if (context == null) {
+            onPlaybackError?.invoke("Content URI playback unavailable")
             return false
         }
 
@@ -45,8 +55,12 @@ class AndroidAudioEngine : AudioEngine {
             val mp = ensurePlayer()
             isPrepared = false
             mp.reset()
-            FileInputStream(file).use { fis ->
-                mp.setDataSource(fis.fd)
+            if (isContentUri) {
+                mp.setDataSource(context!!, Uri.parse(filePath))
+            } else {
+                FileInputStream(File(filePath)).use { fis ->
+                    mp.setDataSource(fis.fd)
+                }
             }
             mp.prepare()
             isPrepared = true

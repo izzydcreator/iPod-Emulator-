@@ -60,6 +60,10 @@ object LibraryIndexCodec {
                     put("durationSec", t.durationSec)
                     if (t.artworkPath != null) put("artworkPath", t.artworkPath)
                     else put("artworkPath", JSONObject.NULL)
+                    put("sizeBytes", t.sizeBytes)
+                    put("trackNumber", t.trackNumber)
+                    if (t.albumId != null) put("albumId", t.albumId)
+                    else put("albumId", JSONObject.NULL)
                 },
             )
         }
@@ -99,6 +103,11 @@ object LibraryIndexCodec {
                         album = obj.optString("album").ifBlank { "Unknown Album" },
                         durationSec = obj.optInt("durationSec", 0).coerceAtLeast(0),
                         artworkPath = art,
+                        sizeBytes = obj.optLong("sizeBytes", 0L).coerceAtLeast(0L),
+                        trackNumber = obj.optInt("trackNumber", 0).coerceAtLeast(0),
+                        albumId = if (obj.has("albumId") && !obj.isNull("albumId")) {
+                            obj.optLong("albumId").takeIf { it > 0L }
+                        } else null,
                     ),
                 )
             }
@@ -127,7 +136,9 @@ object LibraryIndexCodec {
      */
     fun reconcileMissing(
         tracks: List<Track>,
-        fileExists: (String) -> Boolean = { File(it).exists() },
+        fileExists: (String) -> Boolean = { path ->
+            if (path.startsWith("content://")) true else File(path).exists()
+        },
     ): Pair<List<Track>, Int> {
         val kept = tracks
             .filter { fileExists(it.path) }
@@ -153,6 +164,12 @@ interface LibraryStore {
         fallbackDurationSec: Int,
         artworkBytes: ByteArray? = null,
     ): Track? = null
+    suspend fun importScannedAudioFiles(
+        scanned: List<ScannedAudioFile>,
+        artResolver: (Long?) -> String? = { null },
+        contentUriExists: (String) -> Boolean = { true },
+        pruneMissingContentUris: Boolean = true,
+    ): ScanSummary = ScanSummary(scanned.size, 0, scanned.size, 0, emptyList())
 }
 
 /**
@@ -322,6 +339,38 @@ class LocalLibraryRepository(private val context: Context) : LibraryStore {
         val updatedTracks = currentIndex.tracks.filterNot { it.id == finalTrack.id } + finalTrack
         writeIndexAtomically(LibraryIndex(tracks = updatedTracks, playlists = currentIndex.playlists))
         finalTrack
+    }
+
+    override suspend fun importScannedAudioFiles(
+        scanned: List<ScannedAudioFile>,
+        artResolver: (Long?) -> String?,
+        contentUriExists: (String) -> Boolean,
+        pruneMissingContentUris: Boolean,
+    ): ScanSummary = withContext(Dispatchers.IO) {
+        val (currentIndex, _) = loadAndReconcile()
+        val mergeResult = ScanDeduplicator.merge(
+            existingTracks = currentIndex.tracks,
+            scannedFiles = scanned,
+            artResolver = artResolver,
+            pruneMissingContentUris = pruneMissingContentUris,
+            contentUriExists = contentUriExists,
+        )
+
+        if (mergeResult.addedTracks.isNotEmpty() || mergeResult.removedMissingCount > 0) {
+            val validIds = mergeResult.mergedTracks.map { it.id }.toSet()
+            val cleanedPlaylists = currentIndex.playlists.map { pl ->
+                pl.copy(trackIds = pl.trackIds.filter { it in validIds })
+            }
+            writeIndexAtomically(LibraryIndex(tracks = mergeResult.mergedTracks, playlists = cleanedPlaylists))
+        }
+
+        ScanSummary(
+            totalFound = scanned.size,
+            addedCount = mergeResult.addedTracks.size,
+            skippedDuplicateCount = mergeResult.skippedDuplicates,
+            removedMissingCount = mergeResult.removedMissingCount,
+            updatedTracks = mergeResult.mergedTracks,
+        )
     }
 
     private fun writeIndexAtomically(index: LibraryIndex) {

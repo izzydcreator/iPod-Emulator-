@@ -11,6 +11,9 @@ data class Track(
     val album: String,
     val durationSec: Int,
     val artworkPath: String? = null,
+    val sizeBytes: Long = 0L,
+    val trackNumber: Int = 0,
+    val albumId: Long? = null,
 ) {
     val formattedDuration: String
         get() {

@@ -89,6 +89,11 @@ sealed interface ScreenRoute {
         override val stackKey = "downloads"
         override val title = "Downloading…"
     }
+
+    data object DeviceScan : ScreenRoute {
+        override val stackKey = "device_scan"
+        override val title = "Scan Device"
+    }
 }
 
 enum class MenuIcon {
@@ -106,6 +111,7 @@ enum class MenuIcon {
     ONLINE,
     SEARCH,
     DOWNLOAD,
+    SCAN,
 }
 
 sealed interface MenuAction {
@@ -113,6 +119,7 @@ sealed interface MenuAction {
     data class StartPlayback(val queue: List<Track>, val startIndex: Int) : MenuAction
     data object OpenNowPlaying : MenuAction
     data object ImportAudio : MenuAction
+    data object StartDeviceScan : MenuAction
     data object ToggleClickSound : MenuAction
     data object ToggleHaptics : MenuAction
     data class ShowInfo(val message: String) : MenuAction

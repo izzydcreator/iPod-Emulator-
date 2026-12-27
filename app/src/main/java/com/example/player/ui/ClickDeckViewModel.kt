@@ -10,9 +10,11 @@ import com.example.player.audio.AndroidAudioEngine
 import com.example.player.audio.AudioEngine
 import com.example.player.audio.ClickSoundPlayer
 import com.example.player.audio.SynthesizedWheelClickPlayer
+import com.example.player.data.AudioScanner
 import com.example.player.data.LibraryStore
 import com.example.player.data.LocalLibraryRepository
 import com.example.player.data.LocalPlaybackStateStore
+import com.example.player.data.MediaStoreAudioScanner
 import com.example.player.data.PlaybackSnapshotCodec
 import com.example.player.data.PlaybackStateStore
 import com.example.player.model.MenuAction
@@ -63,6 +65,8 @@ data class ClickDeckUiState(
     val statusBanner: String? = null,
     val lastActionEventId: Long = 0L,
     val onlineState: OnlineUiState = OnlineUiState(),
+    val scanPhase: ScanPhase = ScanPhase.Idle,
+    val scanPermissionRequestId: Long = 0L,
 ) {
     val currentEntry: NavStackEntry
         get() = navStack.last()
@@ -113,6 +117,7 @@ class ClickDeckViewModel(
     private val playbackStateStore: PlaybackStateStore? = null,
     private val clickSoundPlayer: ClickSoundPlayer? = null,
     private val providerRegistry: ProviderRegistry? = null,
+    private val audioScanner: AudioScanner? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ClickDeckUiState())
     val uiState: StateFlow<ClickDeckUiState> = _uiState.asStateFlow()
@@ -254,6 +259,111 @@ class ClickDeckViewModel(
                 )
             }
             scheduleBannerClear(durationMs = 2400L)
+        }
+    }
+
+    fun onStartDeviceScan() {
+        _uiState.update { state ->
+            val nextStack = if (state.currentRoute == ScreenRoute.DeviceScan) {
+                state.navStack
+            } else {
+                state.navStack + NavStackEntry(ScreenRoute.DeviceScan, selectedIndex = 0)
+            }
+            state.copy(
+                navStack = nextStack,
+                navDirection = if (state.currentRoute == ScreenRoute.DeviceScan) NavDirection.NONE else NavDirection.PUSH,
+                isNowPlayingOpen = false,
+                scanPhase = ScanPhase.RequestingPermission,
+                scanPermissionRequestId = state.scanPermissionRequestId + 1,
+                statusBanner = null,
+            )
+        }
+    }
+
+    fun onScanPermissionResult(granted: Boolean) {
+        if (!granted) {
+            _uiState.update { state ->
+                state.copy(
+                    scanPhase = ScanPhase.PermissionDenied(showSettingsHint = true),
+                    statusBanner = "Audio permission required",
+                )
+            }
+            scheduleBannerClear(2400L)
+            return
+        }
+
+        val scanner = audioScanner ?: run {
+            _uiState.update { it.copy(scanPhase = ScanPhase.Error("Device scanner unavailable")) }
+            return
+        }
+        val store = libraryStore ?: run {
+            _uiState.update { it.copy(scanPhase = ScanPhase.Error("Library storage unavailable")) }
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(scanPhase = ScanPhase.Scanning(foundCount = 0)) }
+            runCatching {
+                val scanned = scanner.scanAudioFiles { count ->
+                    _uiState.update { state ->
+                        if (state.scanPhase is ScanPhase.Scanning) {
+                            state.copy(scanPhase = ScanPhase.Scanning(foundCount = count))
+                        } else {
+                            state
+                        }
+                    }
+                }
+                _uiState.update { it.copy(scanPhase = ScanPhase.Saving(foundCount = scanned.size)) }
+                val summary = store.importScannedAudioFiles(
+                    scanned = scanned,
+                    artResolver = scanner::cacheAlbumArt,
+                    contentUriExists = scanner::uriExists,
+                    pruneMissingContentUris = true,
+                )
+                summary
+            }.fold(
+                onSuccess = { summary ->
+                    _uiState.update { state ->
+                        state.copy(
+                            tracks = summary.updatedTracks,
+                            isLibraryLoaded = true,
+                            scanPhase = ScanPhase.Complete(
+                                addedCount = summary.addedCount,
+                                skippedCount = summary.skippedDuplicateCount,
+                                removedCount = summary.removedMissingCount,
+                                totalFound = summary.totalFound,
+                            ),
+                            statusBanner = summary.summaryMessage(),
+                        )
+                    }
+                    scheduleBannerClear(2800L)
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        state.copy(
+                            scanPhase = ScanPhase.Error(error.message ?: "Scan failed"),
+                            statusBanner = "Scan failed",
+                        )
+                    }
+                    scheduleBannerClear(2400L)
+                },
+            )
+        }
+    }
+
+    fun onOpenSongsAfterScan() {
+        _uiState.update { state ->
+            val withoutScan = state.navStack.filterNot { it.route == ScreenRoute.DeviceScan }
+            val nextStack = if (withoutScan.lastOrNull()?.route == ScreenRoute.Songs) {
+                withoutScan
+            } else {
+                withoutScan + NavStackEntry(ScreenRoute.Songs, selectedIndex = 0)
+            }
+            state.copy(
+                navStack = nextStack,
+                navDirection = NavDirection.PUSH,
+                isNowPlayingOpen = false,
+            )
         }
     }
 
@@ -919,6 +1029,8 @@ class ClickDeckViewModel(
                 }
             }
 
+            MenuAction.StartDeviceScan -> onStartDeviceScan()
+
             MenuAction.ToggleClickSound -> {
                 val enabled = !_uiState.value.wheelClicksEnabled
                 _uiState.update { state ->
@@ -1088,10 +1200,11 @@ class ClickDeckViewModel(
                     )
                     return ClickDeckViewModel(
                         libraryStore = libraryRepo,
-                        audioEngine = AndroidAudioEngine(),
+                        audioEngine = AndroidAudioEngine(appContext),
                         playbackStateStore = LocalPlaybackStateStore(appContext),
                         clickSoundPlayer = SynthesizedWheelClickPlayer(),
                         providerRegistry = ProviderRegistry(listOf(jamendo)),
+                        audioScanner = MediaStoreAudioScanner(appContext),
                     ) as T
                 }
             }

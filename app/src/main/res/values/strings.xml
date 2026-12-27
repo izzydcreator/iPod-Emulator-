@@ -27,4 +27,18 @@
     <string name="online_search_cancel">Cancel</string>
     <string name="downloading_strip_label">Downloading… (%1$d queued)</string>
     <string name="jamendo_client_id_fallback"></string>
+    <string name="scan_requesting_title">Audio Access Needed</string>
+    <string name="scan_requesting_subtitle">Waiting for permission to scan device music offline…</string>
+    <string name="scan_progress_title">Scanning Device…</string>
+    <string name="scan_progress_found">Scanning device… found %1$d songs</string>
+    <string name="scan_saving_title">Updating Library…</string>
+    <string name="scan_saving_subtitle">Deduplicating &amp; saving %1$d songs…</string>
+    <string name="scan_complete_title">Scan Complete</string>
+    <string name="scan_again_button">Scan Again</string>
+    <string name="scan_view_songs_button">View Songs</string>
+    <string name="scan_permission_denied_title">Permission Denied</string>
+    <string name="scan_permission_denied_body">Allow Music &amp; Audio access to auto-import local tracks. You can enable it in System Settings → Apps → ClickDeck → Permissions.</string>
+    <string name="scan_open_settings_button">Settings</string>
+    <string name="scan_retry_button">Retry</string>
+    <string name="scan_error_title">Scan Failed</string>
 </resources>

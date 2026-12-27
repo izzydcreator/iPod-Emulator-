@@ -41,6 +41,7 @@ object MenuBuilder {
         is ScreenRoute.OnlinePlaylistDetail -> OnlineMenuBuilder.buildOnlinePlaylistDetailMenu(onlineState, route.playlistId)
         ScreenRoute.OnlineSearch -> OnlineMenuBuilder.buildOnlineSearchMenu(onlineState)
         ScreenRoute.DownloadQueue -> OnlineMenuBuilder.buildDownloadQueueMenu(onlineState.downloadQueue)
+        ScreenRoute.DeviceScan -> emptyList()
     }
 
     private fun buildMainMenu(
@@ -163,6 +164,13 @@ object MenuBuilder {
             trailingText = "${playlists.size}",
             icon = MenuIcon.PLAYLISTS,
             action = MenuAction.Push(ScreenRoute.Playlists),
+        ),
+        MenuItem(
+            id = "music_scan_device",
+            label = "Scan Device",
+            subtitle = "Auto-import local audio offline",
+            icon = MenuIcon.SCAN,
+            action = MenuAction.StartDeviceScan,
         ),
         MenuItem(
             id = "music_import",
