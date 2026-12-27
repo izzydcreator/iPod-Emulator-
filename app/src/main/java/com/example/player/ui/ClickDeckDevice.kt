@@ -184,6 +184,9 @@ fun ClickDeckApp(
                         onToggleShuffle = viewModel::onToggleShuffle,
                         onToggleRepeat = viewModel::onToggleRepeat,
                         onSeekFraction = viewModel::onSeekFraction,
+                        onSearchQuerySubmit = viewModel::onSearchQuerySubmit,
+                        onDismissSearchOverlay = viewModel::onDismissSearchOverlay,
+                        onOpenDownloadQueue = viewModel::onOpenDownloadQueue,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),

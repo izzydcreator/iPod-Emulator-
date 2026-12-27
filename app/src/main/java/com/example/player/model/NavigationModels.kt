@@ -64,6 +64,31 @@ sealed interface ScreenRoute {
         override val stackKey = "about"
         override val title = "About"
     }
+
+    data object Online : ScreenRoute {
+        override val stackKey = "online"
+        override val title = "Online"
+    }
+
+    data object OnlineBrowse : ScreenRoute {
+        override val stackKey = "online_browse"
+        override val title = "Browse Online"
+    }
+
+    data class OnlinePlaylistDetail(val playlistId: String, val playlistName: String) : ScreenRoute {
+        override val stackKey = "online_pl:$playlistId"
+        override val title = playlistName
+    }
+
+    data object OnlineSearch : ScreenRoute {
+        override val stackKey = "online_search"
+        override val title = "Search Online"
+    }
+
+    data object DownloadQueue : ScreenRoute {
+        override val stackKey = "downloads"
+        override val title = "Downloading…"
+    }
 }
 
 enum class MenuIcon {
@@ -78,6 +103,9 @@ enum class MenuIcon {
     INFO,
     TRACK,
     IMPORT,
+    ONLINE,
+    SEARCH,
+    DOWNLOAD,
 }
 
 sealed interface MenuAction {
@@ -88,6 +116,11 @@ sealed interface MenuAction {
     data object ToggleClickSound : MenuAction
     data object ToggleHaptics : MenuAction
     data class ShowInfo(val message: String) : MenuAction
+    data object OpenOnlineSearch : MenuAction
+    data object RefreshOnlineBrowse : MenuAction
+    data object LoadMoreOnlineSearch : MenuAction
+    data class DownloadAndPlay(val remoteTrackId: String) : MenuAction
+    data class RetryDownload(val remoteTrackId: String) : MenuAction
 }
 
 @Immutable
@@ -98,6 +131,8 @@ data class MenuItem(
     val trailingText: String? = null,
     val icon: MenuIcon? = null,
     val showChevron: Boolean = true,
+    val progress: Float? = null,
+    val isFailed: Boolean = false,
     val action: MenuAction,
 )
 

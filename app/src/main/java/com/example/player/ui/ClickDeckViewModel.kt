@@ -27,6 +27,10 @@ import com.example.player.model.ScreenRoute
 import com.example.player.model.Track
 import com.example.player.model.WheelScrollFeedback
 import com.example.player.model.WheelZone
+import com.example.player.provider.DownloadQueueManager
+import com.example.player.provider.JamendoProvider
+import com.example.player.provider.ProviderRegistry
+import com.example.player.provider.RemoteTrack
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +59,7 @@ data class ClickDeckUiState(
     val scrollFeedback: WheelScrollFeedback = WheelScrollFeedback(),
     val statusBanner: String? = null,
     val lastActionEventId: Long = 0L,
+    val onlineState: OnlineUiState = OnlineUiState(),
 ) {
     val currentEntry: NavStackEntry
         get() = navStack.last()
@@ -74,6 +79,7 @@ data class ClickDeckUiState(
             stackDepth = navStack.size,
             wheelClicksEnabled = wheelClicksEnabled,
             wheelHapticsEnabled = wheelHapticsEnabled,
+            onlineState = onlineState,
         )
 
     val selectedIndex: Int
@@ -89,7 +95,7 @@ data class ClickDeckUiState(
         get() = navStack.joinToString(" › ") { it.route.stackKey }
 
     val canNavigateBack: Boolean
-        get() = isNowPlayingOpen || navStack.size > 1
+        get() = onlineState.isSearchOverlayOpen || isNowPlayingOpen || navStack.size > 1
 }
 
 /**
@@ -103,9 +109,24 @@ class ClickDeckViewModel(
     private val audioEngine: AudioEngine? = null,
     private val playbackStateStore: PlaybackStateStore? = null,
     private val clickSoundPlayer: ClickSoundPlayer? = null,
+    private val providerRegistry: ProviderRegistry? = null,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ClickDeckUiState())
     val uiState: StateFlow<ClickDeckUiState> = _uiState.asStateFlow()
+
+    private val activeProvider get() = providerRegistry?.all()?.firstOrNull()
+
+    private val downloadQueueManager: DownloadQueueManager? = if (providerRegistry != null) {
+        DownloadQueueManager(
+            scope = viewModelScope,
+            providerLookup = { id -> providerRegistry.get(id) },
+            onTrackDownloaded = { remote, local, playWhenReady ->
+                handleDownloadedTrack(remote, local, playWhenReady)
+            },
+        )
+    } else {
+        null
+    }
 
     private var bannerJob: Job? = null
     private var wheelIdleJob: Job? = null
@@ -114,6 +135,25 @@ class ClickDeckViewModel(
     private var tickCounter: Int = 0
 
     init {
+        activeProvider?.let { provider ->
+            _uiState.update { state ->
+                state.copy(
+                    onlineState = state.onlineState.copy(
+                        providerId = provider.id,
+                        providerName = provider.name,
+                    ),
+                )
+            }
+        }
+        downloadQueueManager?.let { manager ->
+            viewModelScope.launch {
+                manager.state.collect { queueState ->
+                    _uiState.update { state ->
+                        state.copy(onlineState = state.onlineState.copy(downloadQueue = queueState))
+                    }
+                }
+            }
+        }
         audioEngine?.onTrackCompleted = {
             handleTrackCompleted()
         }
@@ -209,6 +249,182 @@ class ClickDeckViewModel(
                 )
             }
             scheduleBannerClear(durationMs = 2400L)
+        }
+    }
+
+    fun onDismissSearchOverlay() {
+        _uiState.update { state ->
+            state.copy(onlineState = state.onlineState.copy(isSearchOverlayOpen = false))
+        }
+    }
+
+    fun onSearchQuerySubmit(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        val provider = activeProvider ?: return
+        _uiState.update { state ->
+            state.copy(
+                onlineState = state.onlineState.copy(
+                    isSearchOverlayOpen = false,
+                    searchQuery = trimmed,
+                    isSearching = true,
+                    searchError = null,
+                    searchPage = 0,
+                    searchResults = emptyList(),
+                    searchHasMore = false,
+                    searchExecutedOnce = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            val result = provider.search(trimmed, page = 0)
+            result.fold(
+                onSuccess = { tracks ->
+                    _uiState.update { state ->
+                        state.copy(
+                            onlineState = state.onlineState.copy(
+                                isSearching = false,
+                                searchResults = tracks,
+                                searchPage = 0,
+                                searchHasMore = tracks.size >= JamendoProvider.PAGE_SIZE,
+                                searchError = null,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        state.copy(
+                            onlineState = state.onlineState.copy(
+                                isSearching = false,
+                                searchError = error.message ?: "Search failed",
+                            ),
+                            statusBanner = error.message ?: "Search failed",
+                        )
+                    }
+                    scheduleBannerClear(2600L)
+                },
+            )
+        }
+    }
+
+    fun onOpenDownloadQueue() {
+        val state = _uiState.value
+        if (state.currentRoute == ScreenRoute.DownloadQueue) return
+        _uiState.update { current ->
+            current.copy(
+                navStack = current.navStack + NavStackEntry(ScreenRoute.DownloadQueue, selectedIndex = 0),
+                navDirection = NavDirection.PUSH,
+                isNowPlayingOpen = false,
+            )
+        }
+    }
+
+    private fun refreshOnlineBrowse() {
+        val provider = activeProvider ?: return
+        if (_uiState.value.onlineState.isBrowsing) return
+        _uiState.update { state ->
+            state.copy(
+                onlineState = state.onlineState.copy(
+                    isBrowsing = true,
+                    browseError = null,
+                    browseLoadedOnce = true,
+                ),
+            )
+        }
+        viewModelScope.launch {
+            provider.browse().fold(
+                onSuccess = { browseResult ->
+                    _uiState.update { state ->
+                        state.copy(
+                            onlineState = state.onlineState.copy(
+                                isBrowsing = false,
+                                browsePlaylists = browseResult.playlists,
+                                browseError = null,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        state.copy(
+                            onlineState = state.onlineState.copy(
+                                isBrowsing = false,
+                                browseError = error.message ?: "Failed to load catalog",
+                            ),
+                            statusBanner = error.message ?: "Failed to load catalog",
+                        )
+                    }
+                    scheduleBannerClear(2600L)
+                },
+            )
+        }
+    }
+
+    private fun loadMoreOnlineSearch() {
+        val provider = activeProvider ?: return
+        val online = _uiState.value.onlineState
+        if (online.isSearching || !online.searchHasMore || online.searchQuery.isBlank()) return
+        val nextPage = online.searchPage + 1
+        _uiState.update { state ->
+            state.copy(onlineState = state.onlineState.copy(isSearching = true))
+        }
+        viewModelScope.launch {
+            provider.search(online.searchQuery, page = nextPage).fold(
+                onSuccess = { moreTracks ->
+                    _uiState.update { state ->
+                        val existingIds = state.onlineState.searchResults.map { it.id }.toSet()
+                        val merged = state.onlineState.searchResults + moreTracks.filterNot { it.id in existingIds }
+                        state.copy(
+                            onlineState = state.onlineState.copy(
+                                isSearching = false,
+                                searchResults = merged,
+                                searchPage = nextPage,
+                                searchHasMore = moreTracks.size >= JamendoProvider.PAGE_SIZE,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        state.copy(
+                            onlineState = state.onlineState.copy(isSearching = false),
+                            statusBanner = error.message ?: "Failed to load more",
+                        )
+                    }
+                    scheduleBannerClear(2400L)
+                },
+            )
+        }
+    }
+
+    private fun findRemoteTrackById(remoteTrackId: String): RemoteTrack? {
+        val online = _uiState.value.onlineState
+        online.searchResults.firstOrNull { it.id == remoteTrackId }?.let { return it }
+        online.browsePlaylists.forEach { pl ->
+            pl.tracks.firstOrNull { it.id == remoteTrackId }?.let { return it }
+        }
+        return online.downloadQueue.tasks[remoteTrackId]?.remoteTrack
+    }
+
+    private fun handleDownloadedTrack(remote: RemoteTrack, local: Track, playWhenReady: Boolean) {
+        _uiState.update { state ->
+            val updatedTracks = state.tracks.filterNot { it.id == local.id } + local
+            state.copy(
+                tracks = updatedTracks,
+                statusBanner = "Saved: ${local.title}",
+            )
+        }
+        scheduleBannerClear(2000L)
+        if (playWhenReady) {
+            val currentTracks = _uiState.value.tracks
+            val idx = currentTracks.indexOfFirst { it.id == local.id }.coerceAtLeast(0)
+            startQueuePlayback(
+                queue = currentTracks,
+                startIndex = idx,
+                openNowPlaying = true,
+                preserveOriginal = false,
+            )
         }
     }
 
@@ -379,6 +595,10 @@ class ClickDeckViewModel(
     }
 
     fun onSystemBack() {
+        if (_uiState.value.onlineState.isSearchOverlayOpen) {
+            onDismissSearchOverlay()
+            return
+        }
         if (_uiState.value.canNavigateBack) {
             playClickSound(heavy = true)
             handleMenuPress()
@@ -447,6 +667,10 @@ class ClickDeckViewModel(
     private fun handleMenuPress() {
         _uiState.update { state ->
             when {
+                state.onlineState.isSearchOverlayOpen -> {
+                    state.copy(onlineState = state.onlineState.copy(isSearchOverlayOpen = false))
+                }
+
                 state.isNowPlayingOpen -> {
                     state.copy(
                         isNowPlayingOpen = false,
@@ -645,11 +869,20 @@ class ClickDeckViewModel(
         when (action) {
             is MenuAction.Push -> {
                 _uiState.update { state ->
+                    val openSearch = action.route == ScreenRoute.OnlineSearch && !state.onlineState.searchExecutedOnce
                     state.copy(
                         navStack = state.navStack + NavStackEntry(action.route, selectedIndex = 0),
                         navDirection = NavDirection.PUSH,
                         statusBanner = null,
+                        onlineState = if (openSearch) {
+                            state.onlineState.copy(isSearchOverlayOpen = true)
+                        } else {
+                            state.onlineState
+                        },
                     )
+                }
+                if (action.route == ScreenRoute.OnlineBrowse && !_uiState.value.onlineState.browseLoadedOnce) {
+                    refreshOnlineBrowse()
                 }
             }
 
@@ -708,6 +941,33 @@ class ClickDeckViewModel(
                 _uiState.update { state ->
                     state.copy(statusBanner = action.message)
                 }
+            }
+
+            MenuAction.OpenOnlineSearch -> {
+                _uiState.update { state ->
+                    state.copy(onlineState = state.onlineState.copy(isSearchOverlayOpen = true))
+                }
+            }
+
+            MenuAction.RefreshOnlineBrowse -> refreshOnlineBrowse()
+
+            MenuAction.LoadMoreOnlineSearch -> loadMoreOnlineSearch()
+
+            is MenuAction.DownloadAndPlay -> {
+                val track = findRemoteTrackById(action.remoteTrackId) ?: return
+                val manager = downloadQueueManager ?: return
+                val activeBefore = manager.state.value.activeCount
+                manager.enqueue(track, playWhenReady = true)
+                if (activeBefore >= 1) {
+                    onOpenDownloadQueue()
+                } else {
+                    _uiState.update { it.copy(statusBanner = "Downloading ${track.title}…") }
+                }
+            }
+
+            is MenuAction.RetryDownload -> {
+                downloadQueueManager?.retry(action.remoteTrackId, playWhenReady = true)
+                _uiState.update { it.copy(statusBanner = "Retrying download…") }
             }
         }
     }
@@ -809,11 +1069,17 @@ class ClickDeckViewModel(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     val appContext = context.applicationContext
+                    val libraryRepo = LocalLibraryRepository(appContext)
+                    val jamendo = JamendoProvider(
+                        libraryStore = libraryRepo,
+                        cacheDir = appContext.cacheDir,
+                    )
                     return ClickDeckViewModel(
-                        libraryStore = LocalLibraryRepository(appContext),
+                        libraryStore = libraryRepo,
                         audioEngine = AndroidAudioEngine(),
                         playbackStateStore = LocalPlaybackStateStore(appContext),
                         clickSoundPlayer = SynthesizedWheelClickPlayer(),
+                        providerRegistry = ProviderRegistry(listOf(jamendo)),
                     ) as T
                 }
             }

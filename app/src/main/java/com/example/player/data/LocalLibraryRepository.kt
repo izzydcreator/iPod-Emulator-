@@ -143,6 +143,16 @@ object LibraryIndexCodec {
 interface LibraryStore {
     suspend fun loadAndReconcile(): Pair<LibraryIndex, Int>
     suspend fun importAudioUris(uris: List<Uri>): ImportResult
+    suspend fun indexDownloadedFile(
+        tempFile: File,
+        suggestedId: String,
+        extension: String,
+        fallbackTitle: String,
+        fallbackArtist: String,
+        fallbackAlbum: String,
+        fallbackDurationSec: Int,
+        artworkBytes: ByteArray? = null,
+    ): Track? = null
 }
 
 /**
@@ -243,6 +253,75 @@ class LocalLibraryRepository(private val context: Context) : LibraryStore {
             failedCount = failed,
             updatedTracks = mutableTracks,
         )
+    }
+
+    override suspend fun indexDownloadedFile(
+        tempFile: File,
+        suggestedId: String,
+        extension: String,
+        fallbackTitle: String,
+        fallbackArtist: String,
+        fallbackAlbum: String,
+        fallbackDurationSec: Int,
+        artworkBytes: ByteArray?,
+    ): Track? = withContext(Dispatchers.IO) {
+        if (!tempFile.exists() || tempFile.length() == 0L) {
+            tempFile.delete()
+            return@withContext null
+        }
+
+        val safeExt = extension.lowercase().takeIf { it in SUPPORTED_EXTENSIONS } ?: "mp3"
+        val (currentIndex, _) = loadAndReconcile()
+        val incomingHash = sha256(tempFile)
+
+        // If the same track audio is already in the local library, reuse it without duplicating.
+        if (incomingHash != null) {
+            val existing = currentIndex.tracks.firstOrNull { track ->
+                val f = File(track.path)
+                f.exists() && sha256(f) == incomingHash
+            }
+            if (existing != null) {
+                tempFile.delete()
+                return@withContext existing
+            }
+        }
+
+        val sanitizedId = suggestedId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank {
+            "dl-${UUID.randomUUID().toString().take(8)}"
+        }
+        val destFile = File(audioDir, "$sanitizedId.$safeExt")
+        if (destFile.exists()) {
+            destFile.delete()
+        }
+        val moved = tempFile.renameTo(destFile) || runCatching {
+            tempFile.copyTo(destFile, overwrite = true)
+            tempFile.delete()
+            true
+        }.getOrDefault(false)
+
+        if (!moved || !destFile.exists() || destFile.length() == 0L) {
+            tempFile.delete()
+            destFile.delete()
+            return@withContext null
+        }
+
+        val extracted = extractMetadataAndArtwork(
+            id = sanitizedId,
+            file = destFile,
+            rawDisplayName = "$fallbackArtist - $fallbackTitle.$safeExt",
+        )
+        val mergedArtwork = extracted.artworkPath ?: artworkBytes?.let { saveScaledArtwork(sanitizedId, it) }
+        val finalTrack = extracted.copy(
+            title = extracted.title.takeIf { it.isNotBlank() && it != "Untitled" } ?: fallbackTitle.ifBlank { "Untitled" },
+            artist = extracted.artist.takeIf { it.isNotBlank() && it != "Unknown Artist" } ?: fallbackArtist.ifBlank { "Unknown Artist" },
+            album = extracted.album.takeIf { it.isNotBlank() && it != "Unknown Album" } ?: fallbackAlbum.ifBlank { "Online Library" },
+            durationSec = if (extracted.durationSec > 0) extracted.durationSec else fallbackDurationSec.coerceAtLeast(0),
+            artworkPath = mergedArtwork,
+        )
+
+        val updatedTracks = currentIndex.tracks.filterNot { it.id == finalTrack.id } + finalTrack
+        writeIndexAtomically(LibraryIndex(tracks = updatedTracks, playlists = currentIndex.playlists))
+        finalTrack
     }
 
     private fun writeIndexAtomically(index: LibraryIndex) {

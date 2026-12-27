@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -42,7 +43,9 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.HorizontalDivider
@@ -114,6 +117,9 @@ fun LcdScreen(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onSeekFraction: (Float) -> Unit,
+    onSearchQuerySubmit: (String) -> Unit = {},
+    onDismissSearchOverlay: () -> Unit = {},
+    onOpenDownloadQueue: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bezelShape = RoundedCornerShape(18.dp)
@@ -156,6 +162,36 @@ fun LcdScreen(
                     )
                 }
 
+                val activeDownloads = state.onlineState.downloadQueue.activeCount
+                if (activeDownloads > 1 && state.currentRoute != com.example.player.model.ScreenRoute.DownloadQueue) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1F4E8C))
+                            .clickable(onClick = onOpenDownloadQueue)
+                            .padding(horizontal = 10.dp, vertical = 14.dp)
+                            .testTag("lcd_downloading_strip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.downloading_strip_label, activeDownloads),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+
                 // Screen body: animated stack view + Now Playing modal overlay (not a stack entry)
                 Box(
                     modifier = Modifier
@@ -189,6 +225,20 @@ fun LcdScreen(
                             onToggleShuffle = onToggleShuffle,
                             onToggleRepeat = onToggleRepeat,
                             onSeekFraction = onSeekFraction,
+                        )
+                    }
+
+                    // Text input overlay for external catalog search
+                    this@Column.AnimatedVisibility(
+                        visible = state.onlineState.isSearchOverlayOpen,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(120)),
+                    ) {
+                        OnlineSearchOverlay(
+                            initialQuery = state.onlineState.searchQuery,
+                            providerName = state.onlineState.providerName,
+                            onSubmit = onSearchQuerySubmit,
+                            onDismiss = onDismissSearchOverlay,
                         )
                     }
                 }
@@ -571,11 +621,27 @@ private fun LcdMenuRow(
                     Text(
                         text = item.subtitle,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            color = if (isSelected) Color(0xE0FFFFFF) else LcdInkSecondary,
+                            color = when {
+                                isSelected -> Color(0xE0FFFFFF)
+                                item.isFailed -> Color(0xFFB3261E)
+                                else -> LcdInkSecondary
+                            },
                             fontSize = 11.sp,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.progress != null) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    LinearProgressIndicator(
+                        progress = { item.progress.coerceIn(0f, 1f) },
+                        color = if (isSelected) Color.White else LcdCobaltAccent,
+                        trackColor = if (isSelected) Color(0x44FFFFFF) else LcdTrackBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .testTag("lcd_row_progress_$index"),
                     )
                 }
             }
@@ -584,7 +650,12 @@ private fun LcdMenuRow(
                 Text(
                     text = item.trailingText,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (isSelected) Color(0xDDFFFFFF) else LcdInkMuted,
+                        color = when {
+                            isSelected -> Color(0xDDFFFFFF)
+                            item.isFailed -> Color(0xFFB3261E)
+                            else -> LcdInkMuted
+                        },
+                        fontWeight = if (item.isFailed) FontWeight.Bold else FontWeight.Normal,
                     ),
                 )
                 Spacer(modifier = Modifier.width(3.dp))
@@ -622,6 +693,9 @@ private fun menuIconVector(icon: MenuIcon): ImageVector = when (icon) {
     MenuIcon.INFO -> Icons.Rounded.Info
     MenuIcon.TRACK -> Icons.Rounded.MusicNote
     MenuIcon.IMPORT -> Icons.Rounded.AudioFile
+    MenuIcon.ONLINE -> Icons.Rounded.Public
+    MenuIcon.SEARCH -> Icons.Rounded.Search
+    MenuIcon.DOWNLOAD -> Icons.Rounded.CloudDownload
 }
 
 @Composable

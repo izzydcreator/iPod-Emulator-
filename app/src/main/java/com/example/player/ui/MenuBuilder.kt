@@ -23,8 +23,9 @@ object MenuBuilder {
         stackDepth: Int,
         wheelClicksEnabled: Boolean = false,
         wheelHapticsEnabled: Boolean = true,
+        onlineState: OnlineUiState = OnlineUiState(),
     ): List<MenuItem> = when (route) {
-        ScreenRoute.Main -> buildMainMenu(tracks, playlists, playerState)
+        ScreenRoute.Main -> buildMainMenu(tracks, playlists, playerState, onlineState)
         ScreenRoute.Music -> buildMusicMenu(tracks, playlists)
         ScreenRoute.Songs -> buildSongsMenu(tracks)
         ScreenRoute.Artists -> buildArtistsMenu(tracks)
@@ -35,12 +36,18 @@ object MenuBuilder {
         is ScreenRoute.PlaylistDetail -> buildPlaylistDetailMenu(tracks, playlists, route.playlistId)
         ScreenRoute.Settings -> buildSettingsMenu(tracks, wheelClicksEnabled, wheelHapticsEnabled)
         ScreenRoute.About -> buildAboutMenu(tracks, stackDepth)
+        ScreenRoute.Online -> OnlineMenuBuilder.buildOnlineMenu(onlineState)
+        ScreenRoute.OnlineBrowse -> OnlineMenuBuilder.buildOnlineBrowseMenu(onlineState)
+        is ScreenRoute.OnlinePlaylistDetail -> OnlineMenuBuilder.buildOnlinePlaylistDetailMenu(onlineState, route.playlistId)
+        ScreenRoute.OnlineSearch -> OnlineMenuBuilder.buildOnlineSearchMenu(onlineState)
+        ScreenRoute.DownloadQueue -> OnlineMenuBuilder.buildDownloadQueueMenu(onlineState.downloadQueue)
     }
 
     private fun buildMainMenu(
         tracks: List<Track>,
         playlists: List<Playlist>,
         playerState: PlayerState,
+        onlineState: OnlineUiState,
     ): List<MenuItem> = buildList {
         add(
             MenuItem(
@@ -81,6 +88,19 @@ object MenuBuilder {
                 } else {
                     MenuAction.ShowInfo("Import audio files first")
                 },
+            ),
+        )
+        add(
+            MenuItem(
+                id = "main_online",
+                label = "Online",
+                trailingText = if (onlineState.downloadQueue.activeCount > 0) {
+                    "${onlineState.downloadQueue.activeCount} dl"
+                } else {
+                    onlineState.providerName
+                },
+                icon = MenuIcon.ONLINE,
+                action = MenuAction.Push(ScreenRoute.Online),
             ),
         )
         add(
@@ -150,6 +170,18 @@ object MenuBuilder {
             icon = MenuIcon.IMPORT,
             showChevron = false,
             action = MenuAction.ImportAudio,
+        ),
+        MenuItem(
+            id = "music_browse_online",
+            label = "Browse Online",
+            icon = MenuIcon.ONLINE,
+            action = MenuAction.Push(ScreenRoute.OnlineBrowse),
+        ),
+        MenuItem(
+            id = "music_search_online",
+            label = "Search Online",
+            icon = MenuIcon.SEARCH,
+            action = MenuAction.Push(ScreenRoute.OnlineSearch),
         ),
     )
 
@@ -340,10 +372,10 @@ object MenuBuilder {
         MenuItem(
             id = "set_mode",
             label = "Network",
-            trailingText = "Offline",
+            trailingText = "Online / Offline",
             icon = MenuIcon.INFO,
             showChevron = false,
-            action = MenuAction.ShowInfo("100% offline • no accounts or streaming"),
+            action = MenuAction.ShowInfo("Local tracks play offline • Jamendo downloads on demand"),
         ),
     )
 

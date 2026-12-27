@@ -20,4 +20,10 @@
     <string name="cd_toggle_shuffle">Toggle shuffle</string>
     <string name="cd_toggle_repeat">Toggle repeat mode</string>
     <string name="empty_list_message">No items found</string>
+    <string name="online_search_title">Search Online</string>
+    <string name="online_search_placeholder">Track or artist…</string>
+    <string name="online_search_action">Go</string>
+    <string name="online_search_clear">Clear</string>
+    <string name="online_search_cancel">Cancel</string>
+    <string name="downloading_strip_label">Downloading… (%1$d queued)</string>
 </resources>
